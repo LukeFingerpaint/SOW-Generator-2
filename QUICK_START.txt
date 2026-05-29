@@ -1,0 +1,60 @@
+FINGERPAINT SOW GENERATOR
+=========================
+
+HOW TO OPEN
+-----------
+
+1. Double-click the file:  Fingerpaint-SOW-Generator.html
+
+That's it. It will open in your default web browser (Chrome, Edge, Safari,
+or Firefox) and you can start building a SOW immediately.
+
+No install. No setup. No terminal. Just double-click.
+
+If your browser shows a security warning the first time, that's normal — the
+file is a regular web page, just stored on your computer instead of online.
+Click "Open" or "Continue" to proceed.
+
+
+YOUR DATA
+---------
+
+Your SOWs are saved automatically inside your browser (localStorage). They
+will still be there the next time you open the file from this same folder.
+- Past SOWs appear in the "Recent SOWs" section in the left sidebar.
+- Click "+ New SOW" in the top-right corner to start a fresh one.
+
+If you move the HTML file to a different folder, you'll get a fresh blank
+slate. To carry a finished SOW between machines, click "Download Excel"
+in the Summary & Review tab.
+
+
+HOW TO USE THE APP
+------------------
+
+1. SOW Setup
+   Pick the client and brand, enter dates, choose engagement type
+   (Project or AOR) and pricing model. Add project categories (HCP, Patient,
+   etc.) by clicking the suggestion pills.
+
+2. Projects & Pricing
+   Click "+ Add project" to start a new project. Pick a tactic from the
+   searchable list — colored badges show the typical complexity (H/M/L).
+   Answer the 4 tiering questions and the tactic-specific variables.
+   Everything else (description, deliverables, assumptions, hours, fee,
+   staffing) auto-populates from the matrix.
+
+3. Staff Plan
+   See aggregated hours by department and role across the whole SOW.
+   Type a person's name to assign — autocomplete pulls from the real
+   Fingerpaint staff list.
+
+4. Summary & Review
+   Roll-up by category. Click "Download Excel" to get a fully populated
+   copy of the SOW template.
+
+
+QUESTIONS?
+----------
+
+Reach out to the person who sent you this file.

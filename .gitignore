@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+
+# Local IDE / agent config
+.claude/
+
+# OS / editor backups
+*~
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Older versions / unrelated projects (not part of v2)
+gsd-2/
+sow-generator/
+sow-generator.zip
+design_extract/
+HOW_IT_WORKS.md
+SOW_Generator_How_It_Works.pdf
+Pricing_Matrix_One_Pager.docx
+
+# Local Downloads dumps (no point versioning copies)
+*_2026-*.zip
+*_2026-*.html

@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=1440"/>
+<title>Fingerpaint SOW Generator</title>
+<link rel="stylesheet" href="assets/fpg-colors-and-type.css"/>
+<link rel="stylesheet" href="styles/app.css?v=2"/>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+<script src="data/sow-data.js?v=5"></script>
+<!-- Matrix-derived data: extracted from Pricing_Allocation_Matrix.xlsx -->
+<script src="data/matrix-categories.js"></script>
+<script src="data/matrix-tactics.js"></script>
+<script src="data/matrix-hours.js"></script>
+<script src="data/matrix-roles.js"></script>
+<script src="data/matrix-staff-mix.js"></script>
+<script src="data/matrix-tier-rules.js"></script>
+<script src="data/matrix-assumptions.js"></script>
+<script src="data/matrix-clients.js"></script>
+<script src="data/matrix-staff-names.js"></script>
+<script src="data/matrix-title-rates.js"></script>
+<script src="data/matrix-dept-groups.js"></script>
+<!-- Adapter populates SOW_DATA.{projectTypes, departments, variablesByType, rateCards} -->
+<script src="data/matrix-adapter.js?v=5"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="app/xlsx-export.jsx?v=2"></script>
+<script type="text/babel" src="app/helpers.jsx"></script>
+<script type="text/babel" src="app/chrome.jsx?v=9"></script>
+<script type="text/babel" src="app/tiering.jsx?v=5"></script>
+<script type="text/babel" src="app/views.jsx?v=21"></script>
+
+<script type="text/babel">
+const { useState, useEffect, useMemo } = React;
+
+function buildInitialSow() {
+  // Blank SOW for a fresh start. Defaults only on fields the math needs (FTE, pricing).
+  return {
+    id: 'sow-' + Date.now(),
+    name: '', client: '', brand: '', duration: '',
+    startDate: '', endDate: '',
+    submissionDate: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+    rateCard: 'Fixed Fee', fteHours: 1750,
+    engagementType: 'Project', pricingModel: 'Fixed Fee', status: 'In progress',
+    mlr: '',  // PRC, CAC, etc — free text
+    categories: window.SOW_DATA.defaultCategories || [],
+    owner: { am: '', pm: '' },
+  };
+}
+
+// ── SOW history store (localStorage) ──────────────────────────────────
+// Every meaningful change to the active SOW is mirrored into a keyed history
+// map. The sidebar's "Recent SOWs" list reads from it, and "+ New SOW" / clicking
+// a recent SOW archives the current SOW before swapping the editor's state.
+const HISTORY_KEY = 'sow.history';
+const ACTIVE_ID_KEY = 'sow.activeId';
+const HISTORY_CAP = 25;
+
+function readHistory() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '{}'); } catch { return {}; }
+}
+function writeHistory(h) {
+  const ids = Object.keys(h).sort((a, b) => (h[b].updated || 0) - (h[a].updated || 0)).slice(0, HISTORY_CAP);
+  const capped = {};
+  ids.forEach((id) => { capped[id] = h[id]; });
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(capped)); } catch (e) { console.warn('history full', e); }
+}
+function sowIsMeaningful(sow, projects) {
+  return !!(sow && (sow.client || sow.brand || sow.name || (projects && projects.length)));
+}
+function archiveSnapshot(sow, projects) {
+  if (!sowIsMeaningful(sow, projects)) return;
+  const h = readHistory();
+  h[sow.id] = {
+    id: sow.id,
+    name: sow.name || 'Untitled SOW',
+    client: sow.client || '',
+    brand: sow.brand || '',
+    updated: Date.now(),
+    sow,
+    projects: (projects || []).filter((p) => !p.aorAuto),
+  };
+  writeHistory(h);
+}
+
+function App() {
+  const [bu, setBu] = useState('fpm');
+  const [role, setRole] = useState(() => localStorage.getItem('sow.role') || 'Account');
+  const [phase, setPhase] = useState(() => localStorage.getItem('sow.phase') || 'projects');
+  const [sow, setSow] = useState(() => {
+    // Only restore the active SOW from history. The legacy single-SOW keys
+    // (sow.sow / sow.projects) are intentionally NOT consulted — they hold
+    // pre-refactor demo data (Velevra etc.) that leaked into new SOWs.
+    const activeId = localStorage.getItem(ACTIVE_ID_KEY);
+    if (activeId) {
+      const snap = readHistory()[activeId];
+      if (snap) return { ...buildInitialSow(), ...snap.sow };
+    }
+    return buildInitialSow();
+  });
+  const [projects, setProjectsRaw] = useState(() => {
+    const activeId = localStorage.getItem(ACTIVE_ID_KEY);
+    if (activeId) {
+      const snap = readHistory()[activeId];
+      if (snap) return snap.projects || [];
+    }
+    return [];
+  });
+  // Tick that bumps when the history map changes — drives the sidebar's recents list.
+  const [historyTick, setHistoryTick] = useState(0);
+  const bumpHistory = () => setHistoryTick((t) => t + 1);
+  // Strip any AOR auto-projects from user projects before storing/updating
+  const stripAuto = (arr) => (arr || []).filter(p => !p.aorAuto);
+  const setProjects = (next) => {
+    if (typeof next === 'function') setProjectsRaw(prev => stripAuto(next(prev)));
+    else setProjectsRaw(stripAuto(next));
+  };
+
+  // Compute AOR auto-projects (locked, priced as % of user-project scope)
+  const userProjects = useMemo(() => stripAuto(projects), [projects]);
+  const aorAutoProjects = useMemo(() => {
+    if (sow.engagementType !== 'AOR') return [];
+    const baseFee = userProjects.reduce((s,p) => s + (sow.pricingModel === 'Fixed Fee' ? (p.ffFee || 0) : 0), 0);
+    const acctPct = sow.aorAcctPct == null ? 18 : sow.aorAcctPct;
+    const stratPct = sow.aorStratPct == null ? 10 : sow.aorStratPct;
+    return [
+      { id: '__aor_acct', name: 'Account Management & Brand Ops', category: 'Management',
+        ffFee: Math.round(baseFee * (acctPct / 100)), oop: 0, locked: true, aorAuto: true,
+        aorPct: acctPct, description: 'Ongoing account management, brand stewardship, and operational oversight across the AOR engagement. Auto-priced at ' + acctPct + '% of total project scope.',
+        deliverables: [], assumptions: [], exclusions: [], variables: {}, tier: 'Medium', material: 'Existing', staff: {}, hours: {} },
+      { id: '__aor_strat', name: 'Strategic Oversight', category: 'Management',
+        ffFee: Math.round(baseFee * (stratPct / 100)), oop: 0, locked: true, aorAuto: true,
+        aorPct: stratPct, description: 'Senior strategic guidance, brand planning continuity, and cross-project oversight. Auto-priced at ' + stratPct + '% of total project scope.',
+        deliverables: [], assumptions: [], exclusions: [], variables: {}, tier: 'Medium', material: 'Existing', staff: {}, hours: {} },
+    ];
+  }, [sow.engagementType, sow.aorAcctPct, sow.aorStratPct, sow.pricingModel, userProjects]);
+
+  const displayProjects = useMemo(() => [...aorAutoProjects, ...userProjects], [aorAutoProjects, userProjects]);
+  const [activeProject, setActiveProject] = useState(projects[0]?.id);
+
+  useEffect(() => localStorage.setItem('sow.phase', phase), [phase]);
+  useEffect(() => localStorage.setItem('sow.role', role), [role]);
+  useEffect(() => localStorage.setItem('sow.sow', JSON.stringify(sow)), [sow]);
+  useEffect(() => localStorage.setItem('sow.projects', JSON.stringify(projects)), [projects]);
+
+  // Mirror every meaningful change into the keyed history map + remember active id.
+  useEffect(() => {
+    if (!sowIsMeaningful(sow, projects)) return;
+    archiveSnapshot(sow, projects);
+    localStorage.setItem(ACTIVE_ID_KEY, sow.id);
+    bumpHistory();
+  }, [sow, projects]);
+
+  // Recent SOWs feed for the sidebar — excludes the active SOW, newest first.
+  const recents = useMemo(() => {
+    void historyTick; // re-evaluate when history bumps
+    const h = readHistory();
+    return Object.values(h)
+      .filter((s) => s.id !== sow.id)
+      .sort((a, b) => (b.updated || 0) - (a.updated || 0))
+      .map((s) => ({ id: s.id, name: s.name, client: s.client, brand: s.brand, updated: s.updated }));
+  }, [historyTick, sow.id]);
+
+  // Swap the editor's state to a recent SOW (archives current first).
+  const loadSow = (id) => {
+    archiveSnapshot(sow, projects);
+    const snap = readHistory()[id];
+    if (!snap) return;
+    setSow({ ...buildInitialSow(), ...snap.sow });
+    setProjectsRaw(snap.projects || []);
+    setActiveProject((snap.projects || [])[0]?.id);
+    localStorage.setItem(ACTIVE_ID_KEY, snap.id);
+  };
+
+  // Archive current, then reset editor to a blank SOW with a fresh id.
+  const newSow = () => {
+    if (sowIsMeaningful(sow, projects) &&
+        !confirm('Start a new SOW? The current SOW will be saved to Recent SOWs.')) return;
+    archiveSnapshot(sow, projects);
+    const fresh = buildInitialSow();
+    setSow(fresh);
+    setProjectsRaw([]);
+    setActiveProject(null);
+    localStorage.setItem(ACTIVE_ID_KEY, fresh.id);
+    setPhase('setup');
+    bumpHistory();
+  };
+
+  // Delete a SOW from the history (cannot delete the active one).
+  const deleteSow = (id) => {
+    if (id === sow.id) return;
+    if (!confirm('Delete this SOW from Recent SOWs? This cannot be undone.')) return;
+    const h = readHistory();
+    delete h[id];
+    writeHistory(h);
+    bumpHistory();
+  };
+
+  // Expose for the chrome "+ New SOW" button without prop-drilling Chrome's whole tree.
+  window.resetSow = newSow;
+
+  const updateSow = (patch) => setSow(s => {
+    const next = { ...s, ...patch };
+    if (patch.startDate || patch.endDate) {
+      const f = (d) => d ? new Date(d+'T00:00').toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}) : '—';
+      next.duration = `${f(next.startDate)} – ${f(next.endDate)}`;
+    }
+    return next;
+  });
+
+  const headerFor = {
+    setup:    { t: 'SOW Setup', lede: 'Client, brand, dates, engagement type, rate card — the backbone of every downstream calculation.' },
+    projects: { t: 'Projects & Pricing', lede: 'Build each project from the std price list. Tier drives staffing; complexity factors adjust base scope.' },
+    staffing: { t: 'Staffing Plan', lede: 'Aggregated hours by department across the SOW, with FTE rollup and assigned names.' },
+    summary:  { t: 'Summary & Review', lede: 'Rolled up by category. This is what goes on the client-facing PDF.' },
+    workflow: { t: 'Approval Workflow', lede: 'Dept leads review in parallel. Finance signs off sequentially after all approvals.' },
+  }[phase];
+
+  return (
+    <div className="app">
+      <Chrome bu={bu} setBu={setBu} role={role} setRole={setRole}
+        sow={{...sow, updateStatus: (s) => updateSow({status: s})}}/>
+      <div className="main">
+        <Sidebar sow={sow} phase={phase} setPhase={setPhase} projects={displayProjects} role={role}
+          recents={recents} onPickSow={loadSow} onDeleteSow={deleteSow}/>
+        <main className="content">
+          <div className="content-inner">
+            <div className="content-header">
+              <div style={{minWidth: 0, flex: 1}}>
+                {phase !== 'staffing' && <>
+                  <h1>{headerFor.t}</h1>
+                  <p className="lede">{headerFor.lede}</p>
+                </>}
+              </div>
+            </div>
+
+            {phase === 'setup' && <SetupView sow={sow} updateSow={updateSow} role={role} setPhase={setPhase}/>}
+            {phase === 'projects' && (
+              <ProjectsView projects={displayProjects} activeProject={activeProject}
+                setActiveProject={setActiveProject} updateProjects={setProjects}
+                sow={sow} role={role} setPhase={setPhase}/>
+            )}
+            {phase === 'staffing' && <StaffingView projects={displayProjects} rateCard={sow.rateCard} sow={sow} role={role} setPhase={setPhase}/>}
+            {phase === 'summary' && <SummaryView sow={sow} projects={displayProjects} rateCard={sow.rateCard} updateSow={updateSow} updateProjects={setProjects} setActiveProject={setActiveProject} setPhase={setPhase} role={role}/>}
+            {phase === 'workflow' && <WorkflowView role={role}/>}
+          </div>
+        </main>
+      </div>
+
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
